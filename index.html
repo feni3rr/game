@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Online Arena</title>
+  <style>
+    body { margin: 0; background: #0d1017; color: #eef2ff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; }
+    #bar { display: flex; gap: 8px; padding: 12px; flex-wrap: wrap; align-items: center; }
+    input, button { padding: 8px 12px; border-radius: 8px; border: 1px solid #2b3348; background: #171c29; color: #fff; }
+    button { background: #3b82f6; border: none; cursor: pointer; font-weight: 600; }
+    canvas { background: #141926; border: 1px solid #283044; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <input id="serverUrl" value="ws://localhost:8080" size="24" placeholder="wss://ваш-сервер.onrender.com" />
+    <input id="roomCode" value="KENTY1" size="8" placeholder="Код комнаты" />
+    <input id="nick" value="Игрок" size="10" placeholder="Ник" />
+    <button id="connectBtn">Войти в комнату</button>
+    <span id="status">Отключено</span>
+  </div>
+  <canvas id="game" width="900" height="540"></canvas>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const statusEl = document.getElementById('status');
+
+    let ws = null;
+    let myId = null;
+    const players = {};
+    const me = { x: 450, y: 270, hp: 100, speed: 240 };
+    const keys = {};
+
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    document.getElementById('connectBtn').onclick = () => {
+      const url = document.getElementById('serverUrl').value.trim();
+      const room = document.getElementById('roomCode').value.trim() || 'KENTY1';
+      const name = document.getElementById('nick').value.trim() || 'Игрок';
+      if (ws) ws.close();
+      ws = new WebSocket(url);
+      statusEl.textContent = 'Подключение...';
+
+      ws.onopen = () => {
+        statusEl.textContent = 'Онлайн в комнате ' + room.toUpperCase();
+        ws.send(JSON.stringify({ type: 'join', room, name }));
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'joined') {
+          myId = msg.id;
+          Object.assign(players, msg.players);
+        } else if (msg.type === 'player_joined' || msg.type === 'player_state') {
+          players[msg.player.id] = msg.player;
+        } else if (msg.type === 'player_left') {
+          delete players[msg.id];
+        }
+      };
+      ws.onclose = () => { statusEl.textContent = 'Отключено'; };
+    };
+
+    const electronMain = `const { app, BrowserWindow } = require('electron');
+const path = require('path');
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1000,
+    height: 660,
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true }
+  });
+  win.loadFile(path.join(__dirname, 'index.html'));
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+`;
+    void electronMain;
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = (now - last) / 1000;
+      last = now;
+
+      let dx = 0, dy = 0;
+      if (keys['KeyW'] || keys['ArrowUp']) dy -= 1;
+      if (keys['KeyS'] || keys['ArrowDown']) dy += 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+      if (dx || dy) {
+        const len = Math.hypot(dx, dy);
+        me.x = Math.max(24, Math.min(canvas.width - 24, me.x + (dx / len) * me.speed * dt));
+        me.y = Math.max(24, Math.min(canvas.height - 24, me.y + (dy / len) * me.speed * dt));
+      }
+
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'state', x: me.x, y: me.y, hp: me.hp }));
+      }
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Рисуем остальных игроков
+      for (const id in players) {
+        if (id === myId) continue;
+        const p = players[id];
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = '13px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.name || 'Друг', p.x, p.y - 24);
+      }
+
+      // Рисуем себя
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(me.x, me.y, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = '13px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('Ты', me.x, me.y - 24);
+
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
